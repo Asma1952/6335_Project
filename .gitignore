@@ -1,0 +1,7 @@
+*.duckdb
+*.tmp
+.Rhistory
+.RData
+.Rproj.user/
+.Renviron
+.env
