@@ -2,17 +2,19 @@ library(DBI)
 
 con <- dbConnect(duckdb::duckdb(), "DS6335_clinic_project.duckdb")
 
-print("Task a: tables")
+# a: list the tables and count rows in each
+print("a: tables")
 tables <- dbListTables(con)
 print(tables)
 
-print("Task a: row counts")
+print("a: row counts")
 for (t in tables) {
   n <- dbGetQuery(con, paste0("SELECT COUNT(*) AS n FROM ", t))
   print(paste(t, n$n))
 }
 
-print("Task b: appointments by status")
+# b: appointments by status, largest first
+print("b: appointments by status")
 print(dbGetQuery(con, "
   SELECT status, COUNT(*) AS n
   FROM appointments
@@ -20,7 +22,8 @@ print(dbGetQuery(con, "
   ORDER BY n DESC
 "))
 
-print("Task c: missed rate by clinic")
+# c: missed rate by clinic, Completed/Missed only (INNER JOINs)
+print("c: missed rate by clinic")
 print(dbGetQuery(con, "
   SELECT c.clinic_name,
          COUNT(*) AS eligible_appointments,
@@ -34,7 +37,8 @@ print(dbGetQuery(con, "
   ORDER BY missed_rate DESC
 "))
 
-print("Task d: patients with zero appointments (count)")
+# d: patients with no appointment records (LEFT JOIN + IS NULL)
+print("d: patients with zero appointments (count)")
 print(dbGetQuery(con, "
   SELECT COUNT(*) AS patients_with_no_appointments
   FROM patients p
@@ -42,7 +46,7 @@ print(dbGetQuery(con, "
   WHERE a.appointment_id IS NULL
 "))
 
-print("Task d: patient_id list")
+print("d: patient_id list")
 print(dbGetQuery(con, "
   SELECT p.patient_id
   FROM patients p
@@ -51,16 +55,25 @@ print(dbGetQuery(con, "
   ORDER BY p.patient_id
 "))
 
-print("Task e: clinics with no appointments (ANTI JOIN)")
+# e: clinics with no appointments (ANTI JOIN)
+print("e: clinics with no appointments (ANTI JOIN)")
 print(dbGetQuery(con, "
   SELECT c.clinic_id, c.clinic_name
   FROM clinics c
   ANTI JOIN appointments a ON c.clinic_id = a.clinic_id
 "))
 
+# e: same result with inputs swapped (RIGHT JOIN + IS NULL)
+print("e: same result using RIGHT JOIN and IS NULL")
+print(dbGetQuery(con, "
+  SELECT c.clinic_id, c.clinic_name
+  FROM appointments a
+  RIGHT JOIN clinics c ON a.clinic_id = c.clinic_id
+  WHERE a.appointment_id IS NULL
+"))
 
-
-print("Task f: visit_type groups with at least 100 Completed/Missed appointments")
+# f: visit types with at least 100 Completed/Missed appointments (GROUP BY + HAVING)
+print("f: visit_type groups with at least 100 Completed/Missed appointments")
 print(dbGetQuery(con, "
   SELECT visit_type,
          COUNT(*) AS group_size,
@@ -72,17 +85,15 @@ print(dbGetQuery(con, "
   ORDER BY group_size DESC
 "))
 
-
-
-
-print("Task g: FULL OUTER JOIN total row count")
+# g: FULL OUTER JOIN of clinics and appointments, total rows and unmatched clinics
+print("g: FULL OUTER JOIN total row count")
 print(dbGetQuery(con, "
   SELECT COUNT(*) AS total_rows
   FROM clinics c
   FULL OUTER JOIN appointments a ON c.clinic_id = a.clinic_id
 "))
 
-print("Task g: unmatched clinic rows")
+print("g: unmatched clinic rows")
 print(dbGetQuery(con, "
   SELECT c.clinic_id, c.clinic_name, a.appointment_id
   FROM clinics c
@@ -90,11 +101,57 @@ print(dbGetQuery(con, "
   WHERE a.appointment_id IS NULL
 "))
 
-
-print("Task h: CROSS JOIN clinics x visit types")
+# h: every clinic paired with every visit type (CROSS JOIN, 6 x 3 = 18 rows)
+print("h: CROSS JOIN clinics x visit types")
 print(dbGetQuery(con, "
   SELECT c.clinic_id, c.clinic_name, v.visit_type
   FROM clinics c
   CROSS JOIN (SELECT DISTINCT visit_type FROM appointments) v
   ORDER BY c.clinic_id, v.visit_type
 "))
+
+# Part C: separate action_log table; source tables are not modified
+print("Part C: create action_log")
+dbExecute(con, "DROP TABLE IF EXISTS action_log")
+dbExecute(con, "
+  CREATE TABLE IF NOT EXISTS action_log (
+    log_id INTEGER,
+    note VARCHAR DEFAULT 'Pending',
+    priority INTEGER DEFAULT 1
+  )
+")
+
+# Part C: row 3 uses both column defaults
+print("Part C: INSERT INTO")
+dbExecute(con, "INSERT INTO action_log VALUES (1, 'Check missing insurance', 2)")
+dbExecute(con, "INSERT INTO action_log VALUES (2, 'Review clinic list', 3)")
+dbExecute(con, "INSERT INTO action_log (log_id) VALUES (3)")
+print(dbGetQuery(con, "SELECT * FROM action_log ORDER BY log_id"))
+
+print("Part C: UPDATE")
+dbExecute(con, "UPDATE action_log SET priority = 5 WHERE log_id = 2")
+print(dbGetQuery(con, "SELECT * FROM action_log ORDER BY log_id"))
+
+print("Part C: DELETE")
+dbExecute(con, "DELETE FROM action_log WHERE log_id = 3")
+print(dbGetQuery(con, "SELECT * FROM action_log ORDER BY log_id"))
+
+# Part C: add, rename, and drop a column
+print("Part C: ALTER TABLE ADD COLUMN")
+dbExecute(con, "ALTER TABLE action_log ADD COLUMN owner VARCHAR")
+print(dbGetQuery(con, "SELECT * FROM action_log ORDER BY log_id"))
+
+print("Part C: ALTER TABLE RENAME COLUMN")
+dbExecute(con, "ALTER TABLE action_log RENAME COLUMN owner TO assigned_to")
+print(dbGetQuery(con, "SELECT * FROM action_log ORDER BY log_id"))
+
+print("Part C: ALTER TABLE DROP COLUMN")
+dbExecute(con, "ALTER TABLE action_log DROP COLUMN assigned_to")
+print(dbGetQuery(con, "SELECT * FROM action_log ORDER BY log_id"))
+
+# Part C: remove the table and confirm only the source tables remain
+print("Part C: DROP TABLE")
+dbExecute(con, "DROP TABLE IF EXISTS action_log")
+print(dbListTables(con))
+
+dbDisconnect(con, shutdown = TRUE)
